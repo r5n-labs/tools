@@ -4,6 +4,14 @@ import { dirname, resolve } from "node:path";
 const BACKUP_SUFFIX = ".pre-publish.bak";
 const CATALOG_PREFIX = "catalog:";
 
+type Catalog = Record<string, string>;
+type Catalogs = Record<string, Catalog>;
+type RootPackageJson = {
+  catalog?: Catalog;
+  catalogs?: Catalogs;
+  workspaces?: string[] | { catalog?: Catalog; catalogs?: Catalogs };
+};
+
 const args = Bun.argv.slice(2);
 const restore = args.includes("--restore");
 const packages = args.filter((arg) => arg !== "--restore");
@@ -15,14 +23,14 @@ if (packages.length === 0) {
   process.exit(1);
 }
 
-async function loadRootPackageJson(packagePath: string) {
+async function loadRootPackageJson(packagePath: string): Promise<RootPackageJson> {
   let currentPath = resolve(packagePath);
 
   while (currentPath !== dirname(currentPath)) {
     const rootPkgPath = resolve(currentPath, "package.json");
     if (existsSync(rootPkgPath)) {
       const file = Bun.file(rootPkgPath);
-      const rootPkg = await file.json();
+      const rootPkg = (await file.json()) as RootPackageJson;
 
       if (rootPkg.workspaces) {
         return rootPkg;
@@ -34,23 +42,24 @@ async function loadRootPackageJson(packagePath: string) {
   throw new Error("Could not find root package.json with workspaces");
 }
 
-function extractCatalogs(rootPkg: any) {
+function extractCatalogs(rootPkg: RootPackageJson) {
   const catalogs: Record<string, Record<string, string>> = { default: {} };
+  const workspaceConfig = Array.isArray(rootPkg.workspaces) ? undefined : rootPkg.workspaces;
 
   if (rootPkg.catalog) {
     catalogs.default = rootPkg.catalog;
   }
 
-  if (rootPkg.workspaces?.catalog) {
-    catalogs.default = { ...catalogs.default, ...rootPkg.workspaces.catalog };
+  if (workspaceConfig?.catalog) {
+    catalogs.default = { ...catalogs.default, ...workspaceConfig.catalog };
   }
 
   if (rootPkg.catalogs) {
     Object.assign(catalogs, rootPkg.catalogs);
   }
 
-  if (rootPkg.workspaces?.catalogs) {
-    Object.assign(catalogs, rootPkg.workspaces.catalogs);
+  if (workspaceConfig?.catalogs) {
+    Object.assign(catalogs, workspaceConfig.catalogs);
   }
 
   return catalogs;

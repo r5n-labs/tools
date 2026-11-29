@@ -1,7 +1,19 @@
 {
+  "devDependencies": {
+    "@biomejs/biome": "2.5.9",
+    "@types/bun": "1.3.14",
+    "typescript": "5.9.3"
+  },
   "license": "Apache-2.0",
   "name": "@r5n/tools",
+  "packageManager": "bun@^1.4.5",
   "private": true,
-  "scripts": { "setup-monorepo": "bun run scripts/setup-monorepo.ts", "type-check": "tsc --noEmit" },
+  "scripts": {
+    "lint": "biome lint .",
+    "setup-monorepo": "bun run scripts/setup-monorepo.ts",
+    "test": "bun test",
+    "typecheck": "bun check",
+    "verify": "bun run lint && bun check && bun run test"
+  },
   "type": "module"
 }

@@ -14,6 +14,9 @@ type PackageJson = {
   [key: string]: unknown;
 };
 
+// The Bun range every R5N repository declares; `bun check` needs at least 1.4.5.
+const BUN_RANGE = "^1.4.5";
+
 const BIOME_CONTENT = `{
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "extends": ["./tools/biome.json"]
@@ -25,44 +28,39 @@ const BUNFIG_CONTENT = `[install]
 exact = true
 `;
 
-const CI_WORKFLOW_CONTENT = `name: CI
+export const CI_WORKFLOW_CONTENT = `name: CI
 
 on:
   push:
     branches: [main, develop]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-\${{ github.workflow }}-\${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  lint-and-type-check:
-    name: Lint & Type-check
+  quality:
+    name: Quality
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           submodules: recursive
 
       - name: Setup bun & install dependencies
         uses: ./tools/github/setup
 
-      - name: Run linter
-        run: bun lint:ci
-
-      - name: Run type-check
-        run: bun type-check:ci
-
-  test:
-    name: Test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Setup bun & install dependencies
-        uses: ./tools/github/setup
-
-      - name: Run tests
-        run: bun run test
+      - name: Run quality gates
+        run: |
+          bun lint:ci
+          bun typecheck:ci
+          bun run test
 `;
 
 const GITIGNORE_CONTENT = `# Dependencies
@@ -100,7 +98,7 @@ coverage/
 *.tmp
 `;
 
-const LEFTHOOK_CONTENT = `pre-commit:
+export const LEFTHOOK_CONTENT = `pre-commit:
   parallel: true
   commands:
     biome:
@@ -110,7 +108,7 @@ const LEFTHOOK_CONTENT = `pre-commit:
 
     typecheck:
       glob: "*.{ts,tsx}"
-      run: bun type-check:ci
+      run: bun typecheck:ci
       fail_text: "TypeScript errors found. Fix them before committing."
 `;
 
@@ -125,6 +123,19 @@ const VSCODE_SETTINGS_CONTENT = `{
   "editor.formatOnSave": true
 }
 `;
+
+// Each workspace package opts in with `"typecheck": "bun check"`, the name the other R5N repositories use.
+export const ROOT_SCRIPTS: Record<string, string> = {
+  bootstrap: "bun clean; bun install",
+  clean: "bun --filter '*' clean; rm -rf bun.lock node_modules build; bun install",
+  lint: "bun biome check --write",
+  "lint:ci": "bun biome check",
+  "lint:ws": "bun sherif",
+  postinstall: "bun lefthook install; bun lint:ws",
+  test: "bun test --pass-with-no-tests",
+  typecheck: "bun --elide-lines=0 --filter '*' typecheck",
+  "typecheck:ci": "bun --filter '*' typecheck",
+};
 
 const monorepoRoot = join(import.meta.dir, "../..");
 const packageJsonPath = join(monorepoRoot, "package.json");
@@ -173,13 +184,13 @@ async function readOrCreatePackageJson(): Promise<PackageJson> {
   return {
     license: "Apache-2.0",
     name: `@${folderName}/monorepo`,
-    packageManager: `bun@${Bun.version}`,
+    packageManager: `bun@${BUN_RANGE}`,
     private: true,
     version: "0.0.0",
   };
 }
 
-function mergeArrayField(existing: string[] | undefined, additions: string[]): string[] {
+export function mergeArrayField(existing: string[] | undefined, additions: string[]): string[] {
   if (!existing) return additions;
 
   const merged = new Set(existing);
@@ -189,7 +200,7 @@ function mergeArrayField(existing: string[] | undefined, additions: string[]): s
   return Array.from(merged);
 }
 
-function mergeWorkspaces(
+export function mergeWorkspaces(
   existing: string[] | { packages?: string[] } | undefined,
   additions: string[],
 ): string[] | { packages: string[] } {
@@ -200,7 +211,7 @@ function mergeWorkspaces(
 }
 
 async function runSetupCommands(packageJson: PackageJson, createdConfigPaths: string[]): Promise<string[]> {
-  const devDependencies = ["@biomejs/biome", "@types/bun", "lefthook", "typescript"];
+  const devDependencies = ["@biomejs/biome", "@types/bun", "lefthook", "sherif", "typescript"];
   const installedDependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
   const missingDevDependencies = devDependencies.filter((dep) => !(dep in installedDependencies));
   const lintTargets = [...createdConfigPaths, packageJsonPath].map((path) => relative(monorepoRoot, path)).join(" ");
@@ -213,7 +224,7 @@ async function runSetupCommands(packageJson: PackageJson, createdConfigPaths: st
       command: `bun biome check --write --no-errors-on-unmatched --files-ignore-unknown=true ${lintTargets}`,
       description: "Format generated config files",
     },
-    typecheck: { command: "bun type-check:ci", description: "Run type-checking for initial setup" },
+    typecheck: { command: "bun typecheck:ci", description: "Run type-checking for initial setup" },
   };
 
   const failedSteps: string[] = [];
@@ -236,26 +247,15 @@ async function main() {
   const packageJson = await readOrCreatePackageJson();
   const trustedDependencies = ["@biomejs/biome", "lefthook"];
   const workspaces = ["packages/*", "tools"];
-  const scripts = {
-    bootstrap: "bun clean; bun install",
-    clean: "bun --filter '*' clean; rm -rf bun.lock node_modules build; bun install",
-    lint: "bun biome check --write",
-    "lint:ci": "bun biome check",
-    "lint:ws": "bunx sherif@latest",
-    postinstall: "bun lefthook install; bun lint:ws",
-    test: "bun test --pass-with-no-tests",
-    "type-check": "bun --elide-lines=0 --filter '*' type-check",
-    "type-check:ci": "bun --filter '*' type-check",
-  };
 
-  const keptScriptKeys = Object.keys(scripts).filter((key) => packageJson.scripts && key in packageJson.scripts);
+  const keptScriptKeys = Object.keys(ROOT_SCRIPTS).filter((key) => packageJson.scripts && key in packageJson.scripts);
   if (keptScriptKeys.length > 0) {
     log(`Keeping existing scripts (template not applied): ${keptScriptKeys.join(", ")}`);
   }
 
   const updatedPackageJson = {
     ...packageJson,
-    scripts: { ...scripts, ...packageJson.scripts },
+    scripts: { ...ROOT_SCRIPTS, ...packageJson.scripts },
     trustedDependencies: mergeArrayField(packageJson.trustedDependencies, trustedDependencies),
     workspaces: mergeWorkspaces(packageJson.workspaces, workspaces),
   };
@@ -275,11 +275,13 @@ async function main() {
   log("✅ Monorepo setup completed");
   log("Next steps:");
   log("  1. Commit the generated files");
-  log("  2. Create your first package under packages/ (each package should define a type-check script)");
+  log('  2. Create your first package under packages/ (each package should define "typecheck": "bun check")');
   log("  3. Re-running setup is safe — existing files and existing package.json scripts are kept");
 }
 
-main().catch((err) => {
-  logError("Failed to setup monorepo:", err);
-  process.exit(1);
-});
+if (import.meta.main) {
+  main().catch((err) => {
+    logError("Failed to setup monorepo:", err);
+    process.exit(1);
+  });
+}

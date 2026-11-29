@@ -18,11 +18,10 @@ interface PackageJson {
   exports?: string | Record<string, string | Record<string, unknown>>;
   main?: string;
   name?: string;
-  scripts?: Record<string, string>;
   types?: string;
 }
 
-function resolveEntrypoints(exportsField: PackageJson["exports"]): string[] {
+export function resolveEntrypoints(exportsField: PackageJson["exports"]): string[] {
   if (!exportsField) return [];
   if (typeof exportsField === "string") return [exportsField];
 
@@ -84,9 +83,16 @@ export async function bunPackageBuilder({
   const pkgJson = (await Bun.file("package.json").json()) as PackageJson;
   const packageName = pkgJson.name || "unknown-package";
 
-  if (pkgJson.scripts?.["type-check"]) {
+  // Packages opt in to type checking with a tsconfig.json. `bun check`, Bun's built-in type checker, first shipped
+  // in 1.4.3; 1.4.4 added `--no-script`, which stops a package script named "check" from shadowing it.
+  // The guard matches the ^1.4.5 floor this repository declares.
+  if (existsSync("tsconfig.json")) {
+    if (!Bun.semver.satisfies(Bun.version, ">=1.4.5")) {
+      throw new Error(`Type check for ${packageName} needs Bun 1.4.5 or newer; running ${Bun.version}`);
+    }
+
     try {
-      await Bun.$`bun run type-check`;
+      await Bun.$`bun check --no-script`;
     } catch (e) {
       throw new Error(`Type check failed for ${packageName}`, { cause: e });
     }
