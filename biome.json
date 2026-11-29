@@ -57,7 +57,7 @@
       "nursery": {
         "noFloatingPromises": "on",
         "useExplicitType": "off",
-        "useSortedClasses": { "fix": "safe", "level": "warn", "options": {} }
+        "useTailwindSortedClasses": { "fix": "safe", "level": "warn", "options": {} }
       },
       "performance": { "noBarrelFile": "off" },
       "preset": "recommended",
