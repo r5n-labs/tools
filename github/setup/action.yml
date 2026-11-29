@@ -5,6 +5,10 @@ inputs:
     description: Bun setup via oven-sh/setup-bun
     required: false
     default: "true"
+  bun-version:
+    description: Bun version or semver range to install
+    required: false
+    default: "^1.4.5"
   install-retry:
     description: Install dependencies with retry
     required: false
@@ -15,13 +19,13 @@ runs:
   steps:
     - name: 🌭 Setup bun
       if: inputs.bun == 'true'
-      uses: oven-sh/setup-bun@v2
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       with:
-        bun-version: latest
+        bun-version: ${{ inputs.bun-version }}
 
     - name: 📦 Install dependencies
       if: inputs.install-retry == 'true'
-      uses: nick-fields/retry@v3
+      uses: nick-fields/retry@ce71cc2ab81d554ebbe88c79ab5975992d79ba08 # v3
       with:
         timeout_minutes: 5
         max_attempts: 3
